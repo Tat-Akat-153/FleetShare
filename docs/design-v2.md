@@ -187,11 +187,11 @@ assignedShip    // 空 = 待指派
 
 源码：`mod/FleetShare/`（`src/Plugin.cs`、`State.cs`、`FleetManager.cs`、`RoutePlanner.cs`、`ShipSim.cs`、`FleetPanel.cs`、`Patches.cs`）。
 
-1. **站点开关位置**：开关做在船队面板（F9）的「站点开关」页（每个星际站一行：共享 / 接受共享 / 召回船），未注入到原版站点检查器面板内（克隆原版图标按钮无文字标签、布局不可离线验证，暂缓；原版面板只做了船数显示修正）。
+1. **站点开关位置**：v0.3.1 起在两种站点窗口（旧 `UIStationWindow` 与控制面板 `UIControlPanelStationInspector`）上方贴一条 IMGUI 操作条（`StationOverlay.cs`）：`共享: 开/关`、`接受共享: 开/关`、`召回船` 与在途数；开关同时保留在船队面板（F9）的「站点开关」页。操作条按窗口 `RectTransform` 的实时屏幕矩形定位（上方放不下则放下方），未向原版 uGUI 层级注入控件。原版船数文本在两种窗口里都修正为「停靠待命/总数」（patch `UpdateDelivery` 与 `UIStationWindow._OnUpdate`）。
 2. **空闲位保留方案已落地**：`ShipRenderersOnTick` postfix 以 `idleShipIndices` 为唯一真相做收编/释放；未 patch 任何塞船/退船/拆站返还方法；`planetId` 参与配置校验防止 gid 复用。
 3. **能量付费**：任务航段（含任务路线中的翘曲器补给停靠）统一由**需求站**的 `energy` 支付；返港、闲置归港航段由**母港**支付。能量不足时任务不派/返港推迟。
 4. **翘曲器**：船自负 0–2 个；规划器输出每个航段的 `RefillBefore`（起飞前在本站从 `warperCount` 取几个）；到达补给站不装卸货，只补翘曲器；全局默认只从 `Share` 或 `Accept` 的星际站取（`AllowAnyStationRefill=true` 可放开到任意星际站）。多船同一轮引用同一份库存时，后执行的船可能少拿，自动降级为亚光速继续飞（不会卡死）。
 5. **任务余量口径**：`Remaining = max(0, min(供给现存 − 承诺未装, 需求缺口 − 承诺未装 − 在途))`，每轮 `BuildTasks` 重算，指派后立即扣减。
 6. **评分公式实际参数**：`base = 0.5×稀缺度 + 0.3×满载可行性 + 0.2×距离因子`，`score = base × (1 + 1.5×等待/StarveThresholdTicks)`；距离因子 = `1/(1 + 距离/DistanceScale)`（默认 5,000,000）；单轮每需求站配额 = `max(1, 空闲船数/2)`，单轮最多指派 32 艘，单船评估用“到位时间粗排前 8 艘”再精确规划（带 `(起点站, 翘曲器数, 供, 需, 母港)` 计划缓存）。
 7. **配置项（BepInEx cfg，`workbuddy.dsp.fleetshare.cfg`）**：`UI/FleetPanelHotkey=F9`、`Diagnostics/DumpStationsHotkey=F8`、`Dispatch/SchedulerIntervalTicks=30`、`Dispatch/IdleReturnTicks=600`、`Dispatch/StarveThresholdTicks=1800`、`Dispatch/DistanceScale=5000000`、`Warper/ShipWarperCapacity=2`、`Warper/AllowAnyStationRefill=false`。
-8. **未实现/留待实机打磨**：站点检查器内嵌按钮；`UIStationWindow`（旧面板）显示与按钮；`UIControlPanelStationEntry` 列表船数口径（仍显示原版总数）；船体飞行/对接动画为解析近似（位置=对接点线性插值 + 25m 升降；对接姿态复用原版 dock 旋转）；`routePriority` 仅通过原版 `remotePairs` 配对表间接生效；统计面板未记入 mod 的装卸（库存本身正确）。
+8. **未实现/留待实机打磨**：`UIControlPanelStationEntry` 列表船数口径（仍显示原版总数）；船体飞行/对接动画为解析近似（位置=对接点线性插值 + 25m 升降；对接姿态复用原版 dock 旋转）；`routePriority` 仅通过原版 `remotePairs` 配对表间接生效；统计面板未记入 mod 的装卸（库存本身正确）；站点窗口操作条为 IMGUI 贴条（非原版 uGUI 控件），窗口贴近屏幕边缘时可能遮挡少量内容。

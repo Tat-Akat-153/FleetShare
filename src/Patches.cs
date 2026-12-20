@@ -55,4 +55,15 @@ namespace FleetShare
             catch (Exception e) { FleetLog.Err("Patch_InspectorUpdateDelivery", e); }
         }
     }
+
+    /// <summary>旧物流站窗口的船数显示：母港改为 停靠待命/总数。</summary>
+    [HarmonyPatch(typeof(UIStationWindow), "_OnUpdate")]
+    internal static class Patch_UIStationWindowUpdate
+    {
+        private static void Postfix(UIStationWindow __instance)
+        {
+            try { FleetManager.PatchStationWindowDisplay(__instance); }
+            catch (Exception e) { FleetLog.Err("Patch_UIStationWindowUpdate", e); }
+        }
+    }
 }

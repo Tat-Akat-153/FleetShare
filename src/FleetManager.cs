@@ -760,15 +760,31 @@ namespace FleetShare
         public static void PatchInspectorDisplay(UIControlPanelStationInspector ins)
         {
             if (ins == null) return;
-            StationComponent st = ins.station;
+            PatchShipCountText(ins.shipCountText, ins.station);
+        }
+
+        public static void PatchStationWindowDisplay(UIStationWindow win)
+        {
+            if (win == null || win.transport == null) return;
+            int id = win.stationId;
+            if (id <= 0) return;
+            StationComponent[] pool = win.transport.stationPool;
+            if (pool == null || id >= pool.Length) return;
+            StationComponent st = pool[id];
+            if (st == null || st.id != id) return;
+            PatchShipCountText(win.shipCountText, st);
+        }
+
+        public static void PatchShipCountText(UnityEngine.UI.Text text, StationComponent st)
+        {
+            if (text == null) return;
             if (st == null || !IsStellarUsable(st)) return;
             if (!IsShareOn(st)) return;
-            if (ins.shipCountText == null) return;
             int total = st.idleShipCount + st.workShipCount;
             int away;
             lock (Lock) { away = CountAwayLocked(st.gid); }
             int parkedHome = Math.Max(0, total - away);
-            ins.shipCountText.text = parkedHome + "/" + total;
+            text.text = parkedHome + "/" + total;
         }
 
         // ---------------- 存档（DSPModSave） ----------------
