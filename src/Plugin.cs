@@ -20,7 +20,7 @@ namespace FleetShare
     {
         public const string PluginGuid = "workbuddy.dsp.fleetshare";
         public const string PluginName = "FleetShare 货船共享";
-        public const string PluginVersion = "0.3.1";
+        public const string PluginVersion = "0.3.2";
 
         internal static FleetSharePlugin Instance { get; private set; }
         internal static ManualLogSource Log { get; private set; }

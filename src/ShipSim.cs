@@ -326,17 +326,50 @@ namespace FleetShare
         }
 
         // ---------------- 坐标与渲染 ----------------
-        private static VectorLF3 DockPoint(StationComponent st, AstroData[] astro, out Quaternion dockRot)
+        // 一艘船在某个站的“停靠姿态”：
+        //  · 自己的母港：停在船盘环形泊位 shipDiskPos[slot]（与原件闲置姿态一致），沿径向外法线起降；
+        //  · 其他站：停在对接点法线方向上的悬停位（-14.4 + 7.27 + slot*0.9），与原件“挂靠在外站”姿态一致。
+        // 起飞 / 巡航 / 降落全部以该停靠姿态为起终点，保证位置连续（不会瞬移）。
+        private struct DockRef
         {
+            public VectorLF3 pos;   // 万有坐标停靠位
+            public VectorLF3 up;    // 万有坐标外法线（单位向量，升降方向）
+            public Quaternion rot;  // 万有坐标停靠朝向
+        }
+
+        private static DockRef GetDockRef(SharedShip s, StationComponent st, AstroData[] astro)
+        {
+            DockRef d;
             AstroData ad = astro[st.planetId];
-            Vector3 dock = st.shipDockPos;
-            float mag = dock.magnitude;
-            Vector3 norm = mag > 1e-5f ? dock / mag : Vector3.zero;
-            Vector3 local = dock + norm * (-14.4f);
+            Vector3 localPos;
+            Vector3 localUp;
+            Quaternion localRot;
+
+            if (st.gid == s.HubGid && st.shipDiskPos != null && s.Slot >= 0 && s.Slot < st.shipDiskPos.Length)
+            {
+                Vector3 dp = st.shipDiskPos[s.Slot];
+                localPos = dp;
+                float dm = dp.magnitude;
+                localUp = dm > 1e-5f ? dp / dm : new Vector3(0f, 1f, 0f);
+                localRot = (st.shipDiskRot != null && s.Slot < st.shipDiskRot.Length) ? st.shipDiskRot[s.Slot] : st.shipDockRot;
+            }
+            else
+            {
+                Vector3 dock = st.shipDockPos;
+                float mag = dock.magnitude;
+                Vector3 norm = mag > 1e-5f ? dock / mag : new Vector3(0f, 0f, 1f);
+                float lift = 7.27f + (s.Slot % 10) * 0.9f;
+                localPos = dock + norm * (-14.4f + lift);
+                localUp = norm;
+                localRot = st.shipDockRot * DockFixRot;
+            }
+
             VectorLF3 upos;
-            ad.PositionU(ref local, out upos);
-            dockRot = ad.uRot * (st.shipDockRot * DockFixRot);
-            return upos;
+            ad.PositionU(ref localPos, out upos);
+            d.pos = upos;
+            d.up = Maths.QRotateLF(ad.uRot, new VectorLF3(localUp.x, localUp.y, localUp.z));
+            d.rot = ad.uRot * localRot;
+            return d;
         }
 
         private static void ComputePose(SharedShip s, Leg leg, StationComponent hub, AstroData[] astro,
@@ -344,57 +377,64 @@ namespace FleetShare
         {
             StationComponent from = FleetManager.GetStation(leg.FromGid) ?? hub;
             StationComponent to = FleetManager.GetStation(leg.ToGid) ?? hub;
-            Quaternion fromRot, toRot;
-            VectorLF3 fromP = DockPoint(from, astro, out fromRot);
-            VectorLF3 toP = DockPoint(to, astro, out toRot);
+            DockRef fr = GetDockRef(s, from, astro);
+            DockRef td = GetDockRef(s, to, astro);
 
             animZ = 0f;
             animW = 0f;
             uvel = Vector3.zero;
+            upos = fr.pos;
+            urot = fr.rot;
 
             // 原地装货的 0 距离航段：原地停靠完成
-            if (from.gid == to.gid)
-            {
-                upos = fromP;
-                urot = fromRot;
-                return;
-            }
-
-            VectorLF3 fromUp = fromP - astro[from.planetId].uPos;
-            double fm = fromUp.magnitude;
-            if (fm > 1e-6) fromUp = fromUp / fm; else fromUp = new VectorLF3(0.0, 1.0, 0.0);
+            if (from.gid == to.gid) return;
 
             double t = s.LegElapsed;
             if (t < 0.0)
             {
-                // 起飞：垂直升空 25m
+                // 起飞：从停靠姿态沿外法线升空 25m（终点 = 巡航起点）
                 double k = Mathf.Clamp01((float)((t + TakeoffDur) / TakeoffDur));
                 double ek = k * k * (3.0 - 2.0 * k);
-                upos = fromP + fromUp * (25.0 * ek);
-                urot = fromRot;
+                upos = fr.pos + fr.up * (25.0 * ek);
+                urot = fr.rot;
                 animZ = (float)k;
                 return;
             }
 
             double travel = Math.Max(1e-6, s.LegTravelTime);
+            VectorLF3 startHigh = fr.pos + fr.up * 25.0;
+            VectorLF3 endHigh = td.pos + td.up * 25.0;
+
             if (t < travel)
             {
-                // 巡航（可含翘曲段：速度已在 LegTravelTime 中体现）
+                // 巡航：在“起点上空 25m”与“终点上空 25m”之间插值（与起飞/降落两端都连续）
                 double frac = t / travel;
                 if (frac < 0.0) frac = 0.0; else if (frac > 1.0) frac = 1.0;
-                VectorLF3 d = toP - fromP;
+                VectorLF3 d = endHigh - startHigh;
                 double dm = d.magnitude;
-                upos = fromP + d * frac;
+                upos = startHigh + d * frac;
+
+                Quaternion look = fr.rot;
                 if (dm > 1e-3)
                 {
                     VectorLF3 dir = d / dm;
-                    urot = Quaternion.LookRotation(new Vector3((float)dir.x, (float)dir.y, (float)dir.z), Vector3.up);
-                    uvel = new Vector3((float)dir.x, (float)dir.y, (float)dir.z) * (float)s.LegSpeed;
+                    Vector3 dir3 = new Vector3((float)dir.x, (float)dir.y, (float)dir.z);
+                    look = Quaternion.LookRotation(dir3, Vector3.up);
+                    uvel = dir3 * (float)s.LegSpeed;
                 }
-                else
+
+                // 朝向过渡：起飞后 0.5s 内从泊位朝向转到航向，降落前 0.5s 内转回目标泊位朝向
+                urot = look;
+                float wIn = Mathf.Clamp01((float)(t / 0.5));
+                if (wIn < 1f) urot = Quaternion.Slerp(fr.rot, look, wIn * wIn * (3f - 2f * wIn));
+                float wOut = Mathf.Clamp01((float)((travel - t) / 0.5));
+                if (wOut < 0.5f)
                 {
-                    urot = fromRot;
+                    float sOut = wOut * 2f;
+                    sOut = sOut * sOut * (3f - 2f * sOut);
+                    urot = Quaternion.Slerp(urot, td.rot, 1f - sOut);
                 }
+
                 if (s.CurrentWarp)
                 {
                     float w = (float)(frac * 4.0);
@@ -405,14 +445,11 @@ namespace FleetShare
             }
             else
             {
-                // 降落：从 25m 处置于对接点上方
+                // 降落：从 25m 高空沿外法线降到停靠姿态（终点 = 停靠姿态，下一 tick 写的就是同一位置）
                 double k = Mathf.Clamp01((float)((t - travel) / LandDur));
                 double ek = k * k * (3.0 - 2.0 * k);
-                VectorLF3 toUp = toP - astro[to.planetId].uPos;
-                double tm = toUp.magnitude;
-                if (tm > 1e-6) toUp = toUp / tm; else toUp = new VectorLF3(0.0, 1.0, 0.0);
-                upos = toP + toUp * (25.0 * (1.0 - ek));
-                urot = toRot;
+                upos = td.pos + td.up * (25.0 * (1.0 - ek));
+                urot = td.rot;
                 animZ = (float)(1.0 - k);
                 return;
             }
@@ -436,21 +473,11 @@ namespace FleetShare
             if (hub.shipRenderers == null || s.Slot < 0 || s.Slot >= hub.shipRenderers.Length) return;
             StationComponent st = FleetManager.GetStation(s.StationGid);
             if (st == null || st.planetId < 0 || st.planetId >= astro.Length) return;
-            Quaternion drot;
-            VectorLF3 upos = DockPoint(st, astro, out drot);
-            // 多船停在同一站时，沿对接点法线做一点错位，避免完全重叠
-            Vector3 dock = st.shipDockPos;
-            float mag = dock.magnitude;
-            if (mag > 1e-5f)
-            {
-                Vector3 norm = dock / mag;
-                float lift = 7.27f + (s.Slot % 10) * 0.9f;
-                Vector3 local = dock + norm * (-14.4f + lift);
-                AstroData ad = astro[st.planetId];
-                ad.PositionU(ref local, out upos);
-            }
+            DockRef dr = GetDockRef(s, st, astro);
+            VectorLF3 pos = dr.pos;
+            Quaternion rot = dr.rot;
             Vector3 zero = Vector3.zero;
-            ApplyRender(hub, s, ref upos, ref drot, ref zero, 0f, 0f, ref relPos, ref relRot, false);
+            ApplyRender(hub, s, ref pos, ref rot, ref zero, 0f, 0f, ref relPos, ref relRot, false);
         }
 
         private static void ApplyRender(StationComponent hub, SharedShip s, ref VectorLF3 upos, ref Quaternion urot, ref Vector3 uvel,

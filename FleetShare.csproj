@@ -6,7 +6,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>FleetShare</AssemblyName>
     <RootNamespace>FleetShare</RootNamespace>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>bin\</OutputPath>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
